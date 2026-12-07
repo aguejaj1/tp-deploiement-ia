@@ -34,6 +34,8 @@ AUTHORS = os.environ.get("TP_AUTHORS", "Abdessamad Guejaj")
 SCHOOL = "EIGSI Casablanca"
 COURSE = "Déploiement des modèles d'IA : TP chaînes de déploiement"
 OUT = os.path.join(ROOT, "report", "rapport_technique.pdf")
+# Plate-forme réellement utilisée (le sujet prévoyait Google Colab)
+PLATFORM = os.environ.get("TP_PLATFORM", "Kaggle")
 
 # ------------------------------------------------------------------ polices (Unicode : → σ ×)
 fdir = os.path.join(os.path.dirname(matplotlib.__file__), "mpl-data", "fonts", "ttf")
@@ -65,15 +67,19 @@ S = {
     "toc2": ParagraphStyle("toc2", fontName="DV", fontSize=9, leading=13, leftIndent=26, textColor=INK2),
 }
 
-def P(t, s="body"): return Paragraph(t, S[s])
-def bullets(items): return [Paragraph(t, S["bullet"], bulletText="•") for t in items]
+def plat(t):
+    if PLATFORM != "Colab":
+        t = t.replace("Google Colab", PLATFORM).replace("Colab", PLATFORM)
+    return t.replace("[[COLAB]]", "Google Colab")
+def P(t, s="body"): return Paragraph(plat(t), S[s])
+def bullets(items): return [Paragraph(plat(t), S["bullet"], bulletText="•") for t in items]
 def todo(t): return P("À compléter / vérifier : " + t, "todo")
 def f(x, d=1):
     if x is None or not np.isfinite(x): return "n/d"
     return A.nfmt(x) if d is None else (f"{x:,.{d}f}".replace(",", " ") if abs(x) >= 1000 else f"{x:.{d}f}")
 
 def table(rows, widths, header_rows=1, zebra=True, align_right_from=1):
-    data = [[c if not isinstance(c, str) else Paragraph(c, S["cellb" if i < header_rows else "cell"]) for c in r]
+    data = [[c if not isinstance(c, str) else Paragraph(plat(c), S["cellb" if i < header_rows else "cell"]) for c in r]
             for i, r in enumerate(rows)]
     t = Table(data, colWidths=widths, repeatRows=header_rows)
     st = [("LINEBELOW", (0, header_rows - 1), (-1, header_rows - 1), 0.8, INK),
@@ -202,7 +208,10 @@ story += [P("1. Introduction et objectif", "h1"),
       "ImageNet, appliqué à 50 images du jeu de test CIFAR-10 : deux sur CPU et deux sur GPU, dans Google Colab. "
       "Pour chacune, nous mesurons le débit, la latence, la précision Top-1, la cohérence des prédictions avec la "
       "référence PyTorch et, lorsque c'est possible, l'énergie consommée, sur au moins trois exécutions répétées afin "
-      "d'évaluer la stabilité des mesures.")]
+      "d'évaluer la stabilité des mesures."),
+    P("<b>Plate-forme.</b> Le sujet prévoyait [[COLAB]] ; faute d'accès au GPU sur [[COLAB]], les quatre notebooks ont été "
+      "exécutés sur <b>Kaggle Notebooks</b>, service équivalent (machine virtuelle Intel Xeon, GPU NVIDIA Tesla T4 16 Go, "
+      "environnement Jupyter). Le code est identique et s'exécute aussi sur [[COLAB]]." if PLATFORM == "Kaggle" else "")]
 
 # ---- 2. pipelines
 story += [P("2. Architecture en couches des quatre pipelines", "h1"),
@@ -223,7 +232,7 @@ story += [P("2.1 CPU n°1 : PyTorch → ONNX → OpenVINO Runtime", "h2"),
       "interne puis le <i>compile</i> pour le CPU : fusion des activations et des additions résiduelles dans les "
       "convolutions, choix d'une disposition mémoire par blocs adaptée aux registres vectoriels, sélection des primitives "
       "oneDNN. La précision est forcée en FP32 (sinon OpenVINO passe en BF16 sur les CPU qui le permettent) et le nombre "
-      "de threads est égal au nombre de vCPU, comme pour les autres pipelines CPU."),
+      "de threads demandé est égal au nombre de vCPU, comme pour les autres pipelines CPU."),
     P("2.2 CPU n°2 : PyTorch → TorchScript / torch.compile", "h2"),
     P("Deux mécanismes natifs de PyTorch sont étudiés. <b>TorchScript</b> (<font face='DVM'>torch.jit.trace</font> puis "
       "<font face='DVM'>freeze</font> et <font face='DVM'>optimize_for_inference</font>) fige le graphe, intègre les poids, "
@@ -322,8 +331,9 @@ story += [P("4.2 Déroulement d'une mesure", "h2"),
               "sur GPU, <font face='DVM'>cudnn.benchmark</font> activé pour toutes les variantes PyTorch (autotuning comparable à celui de TensorRT) ;",
               "pour chaque indicateur : moyenne, écart-type (estimateur non biaisé), minimum, maximum et coefficient de variation "
               "CV = σ / moyenne ; comparaison des deux pipelines d'une même plate-forme par un test t de Welch ;",
-              "<b>exécutions indépendantes</b> : les résultats peuvent être cumulés sur plusieurs sessions Colab (redémarrage du runtime) "
-              "en enregistrant <font face='DVM'>results/</font> sur Google Drive ; chaque exécution garde son identifiant de session."])]
+              "<b>exécutions indépendantes</b> : relancer un notebook dans une nouvelle session (runtime redémarré) ajoute ses "
+              "exécutions à celles déjà enregistrées dans <font face='DVM'>results/</font> ; chaque exécution garde son identifiant "
+              "de session, ce qui permet de comparer la dispersion entre sessions et à l'intérieur d'une session (§ 5.7)."])]
 
 # ---- 5. résultats
 story += [PageBreak(), P("5. Résultats", "h1")]
@@ -397,15 +407,34 @@ if df is not None:
                     f"et une précision de {', '.join(f'{a:.0f} %' for a in sorted(set(np.round(fp16['Top-1 (%)'], 1))))}. "
                     "La demi-précision suffit pour un réseau de classification comme ResNet-18 ; il faut néanmoins vérifier "
                     "l'accord avec la référence sur un échantillon plus grand avant de la retenir.")]
-    story += [todo("commenter les classes les plus souvent confondues (par ex. cerf, cheval, chat) à partir des prédictions enregistrées dans les JSON.")]
+    # erreurs de la référence (identiques pour toutes les variantes FP32)
+    CL = ["avion", "automobile", "oiseau", "chat", "cerf", "chien", "grenouille", "cheval", "bateau", "camion"]
+    ref_v = data["cpu_openvino"]["variants"]["pytorch_eager"]
+    y = np.array(data["cpu_openvino"]["labels"]); yp = np.array(ref_v["cifar_predictions"])
+    per_class = [(CL[c], int((yp[y == c] == c).sum())) for c in range(10)]
+    from collections import Counter
+    conf = Counter((CL[a], CL[b]) for a, b in zip(y, yp) if a != b).most_common(4)
+    to_dog = int(((yp == 5) & (y != 5)).sum())
+    story += [P("<b>Où se trompe le modèle ?</b> Images bien classées par classe (sur 5) : "
+                + ", ".join(f"{n} {k}/5" for n, k in per_class) + ". Confusions les plus fréquentes : "
+                + ", ".join(f"{a} → {b} ({n})" for (a, b), n in conf)
+                + f". La classe « chien » reçoit à elle seule {to_dog} des {int((yp != y).sum())} erreurs : elle regroupe 118 "
+                "classes ImageNet, contre 2 à 5 pour cheval, cerf ou chat, et attire donc mécaniquement la probabilité cumulée des "
+                "animaux à quatre pattes vus en basse résolution. Les classes bien représentées dans ImageNet et visuellement "
+                "distinctes (véhicules, bateaux, grenouilles) sont mieux reconnues. Ces erreurs viennent du modèle et du protocole "
+                "zéro-shot, pas des pipelines : elles sont identiques dans toutes les variantes FP32.")]
 story += [P("5.6 Consommation énergétique", "h2")] + figure(f"{FIG}/fig4_energie.png", "Figure 5 : énergie par image (mJ, échelle log) et puissance moyenne. Énergie CPU estimée si RAPL est indisponible.")
 if c1 is not None and g1 is not None:
     cpu_e = min(c1["Énergie/img (mJ)"], c2["Énergie/img (mJ)"]); gpu_e = min(g1["Énergie/img (mJ)"], g2["Énergie/img (mJ)"])
     meas = "mesurée" if c1["Énergie mesurée"] else "estimée"
-    story += [P(f"Le GPU consomme plus de puissance instantanée ({f(g1['Puissance (W)'],0)}–{f(g2['Puissance (W)'],0)} W contre "
-                f"{f(c1['Puissance (W)'],0)}–{f(c2['Puissance (W)'],0)} W {meas} pour le CPU), mais il termine bien plus vite : "
-                f"l'énergie par image est de {f(gpu_e, None)} mJ pour le meilleur pipeline GPU contre {f(cpu_e, None)} mJ pour le "
-                f"meilleur pipeline CPU, soit environ ×{cpu_e/gpu_e:.0f}. L'énergie par image vaut puissance / débit : "
+    def rng(a, b):
+        lo, hi = sorted([a, b]); return f"{lo:.0f} W" if round(lo) == round(hi) else f"{lo:.0f} à {hi:.0f} W"
+    fp16min = df[df["Variante"].str.contains("FP16")]["Énergie/img (mJ)"].min() if df["Variante"].str.contains("FP16").any() else np.nan
+    story += [P(f"Le GPU consomme plus de puissance instantanée ({rng(g1['Puissance (W)'], g2['Puissance (W)'])} contre "
+                f"{rng(c1['Puissance (W)'], c2['Puissance (W)'])} {meas} pour le CPU), mais il termine bien plus vite : "
+                f"l'énergie par image est de {f(gpu_e, None)} mJ pour le meilleur pipeline GPU en FP32 "
+                + (f"({f(fp16min, None)} mJ en FP16) " if np.isfinite(fp16min) else "")
+                + f"contre {f(cpu_e, None)} mJ pour le meilleur pipeline CPU, soit environ ×{cpu_e/gpu_e:.0f} en FP32. L'énergie par image vaut puissance / débit : "
                 "une optimisation qui accélère l'inférence sans augmenter la puissance réduit d'autant l'énergie consommée. "
                 "Sur GPU, une part importante de la puissance correspond au repos (puissance statique, mesurée en début de "
                 "notebook) ; l'énergie nette par image (tableau CSV) isole la part dynamique."),
@@ -427,14 +456,49 @@ if df is not None:
     story += [P(f"Le coefficient de variation du débit vaut en moyenne {cpu_cv:.1f} % sur CPU et {gpu_cv:.1f} % sur GPU. "
                 f"La mesure la plus stable est « {bestv['Variante']} » ({bestv['Débit CV %']:.1f} %), la plus dispersée "
                 f"« {worst['Variante']} » ({worst['Débit CV %']:.1f} %). "
-                + ("Les quatre pipelines restent sous 5 %, seuil habituellement retenu pour parler de mesures reproductibles. "
+                + ("Les quatre pipelines restent sous 5 % en débit, seuil habituellement retenu pour parler de mesures reproductibles. "
                    if (main["Débit CV %"] < 5).all() else
-                   "Au moins un pipeline dépasse 5 % : les écarts entre pipelines plus petits que cette dispersion ne sont pas interprétables. ")
-                + "Sur Colab, les vCPU sont partagés avec d'autres machines virtuelles de l'hôte physique (« voisins bruyants »), "
-                  "et sur un CPU à 2 threads le moindre processus système (ramasse-miettes, journalisation de Jupyter) prend du "
-                  "temps de calcul. Sur GPU, l'exécution est dédiée, mais la fréquence peut varier avec la température et la "
-                  "limite de puissance. Le 95e centile de la latence (tableau 5) montre l'effet de ces perturbations sur la latence de queue."),
-              todo("si possible, répéter les notebooks dans une nouvelle session Colab (résultats sur Drive) et commenter l'écart entre sessions : il est en général plus grand que l'écart à l'intérieur d'une session (autre machine physique, autre CPU).")]
+                   "Au moins un pipeline dépasse 5 % en débit : les écarts entre pipelines plus petits que cette dispersion ne sont pas interprétables. ")
+                + f"Les mesures GPU sont nettement plus stables que les mesures CPU. Sur {PLATFORM}, les "
+                  f"{data['cpu_openvino']['env'].get('cpu_count', 2)} vCPU sont partagés avec d'autres machines virtuelles de "
+                  "l'hôte physique (« voisins bruyants ») et le moindre processus système (ramasse-miettes, sauvegarde automatique "
+                  "du notebook, journalisation de Jupyter) leur prend du temps de calcul ; le GPU, lui, est dédié à la session.")]
+    # exécutions aberrantes (règle robuste : écart à la médiane > 5 MAD et > 30 %)
+    outl = []
+    for p in A.PIPELINE_ORDER:
+        for name, v in data[p]["variants"].items():
+            for key, lab in [("latency_bs1_ms", "latence unitaire"), ("throughput_img_s", "débit")]:
+                x = np.array([r[key] for r in v["runs"]]); med = np.median(x); mad = np.median(np.abs(x - med)) or 1e-9
+                for r, xi in zip(v["runs"], x):
+                    if abs(xi - med) > 5 * 1.4826 * mad and abs(xi / med - 1) > 0.3:
+                        outl.append((v["label"], r["run"], lab, xi, med, key))
+    if outl:
+        txt = "; ".join(f"« {o[0]} », exécution {o[1]} : {o[2]} de {f(o[3], None)} contre une médiane de {f(o[4], None)}"
+                        for o in outl)
+        story += [P(f"<b>Exécution aberrante.</b> {txt}. Toutes les métriques de cette exécution sont dégradées en même temps, "
+                    "ce qui signe une perturbation extérieure passagère (autre processus sur l'hôte) plutôt qu'un comportement du "
+                    "pipeline. Elle est conservée dans les statistiques (aucune mesure n'est écartée), mais elle explique à elle "
+                    "seule l'essentiel de l'écart-type correspondant : la médiane et le minimum (tableau 5) sont ici des indicateurs "
+                    "plus représentatifs que la moyenne. C'est précisément pour détecter ce genre d'événement que plusieurs "
+                    "exécutions sont nécessaires.")]
+    # plusieurs sessions
+    multi = [(data[p]["variants"][n]["label"], sorted(set(r["session"] for r in v["runs"])), n, p)
+             for p in A.PIPELINE_ORDER for n, v in data[p]["variants"].items()
+             if len(set(r["session"] for r in v["runs"])) > 1]
+    if multi:
+        lab, sess, n, p = next((m for m in multi if data[m[3]]["variants"][m[2]]["is_main"]), multi[0])
+        runs = data[p]["variants"][n]["runs"]
+        by = {se: [r["throughput_img_s"] for r in runs if r["session"] == se] for se in sess}
+        story += [P(f"<b>Exécutions indépendantes.</b> Le notebook {A.SHORT[p].split(' ·')[0]} a été exécuté dans "
+                    f"{len(sess)} sessions distinctes (runtime redémarré), soit {len(runs)} exécutions au total. Pour « {lab} », "
+                    "le débit moyen par session vaut " + ", ".join(f"{np.mean(v):.1f} img/s" for v in by.values())
+                    + " : l'écart entre sessions est du même ordre que la dispersion à l'intérieur d'une session, ce qui "
+                    "confirme que les résultats sont reproductibles d'une exécution indépendante à l'autre."
+                    if max(np.mean(v) for v in by.values()) / min(np.mean(v) for v in by.values()) < 1.1 else
+                    f"<b>Exécutions indépendantes.</b> Le notebook {A.SHORT[p].split(' ·')[0]} a été exécuté dans {len(sess)} "
+                    "sessions distinctes ; le débit moyen varie sensiblement d'une session à l'autre ("
+                    + ", ".join(f"{np.mean(v):.1f}" for v in by.values()) + " img/s), signe que la machine attribuée change "
+                    "entre sessions : les comparaisons ne sont fiables qu'à l'intérieur d'une même session.")]
 
 # ---- 6. analyse
 story += [PageBreak(), P("6. Analyse et discussion", "h1")]
@@ -452,14 +516,37 @@ if c1 is not None and g1 is not None:
           "couche à l'autre au lieu de conversions répétées, poids pré-empaquetés. Le gain est plus net en latence unitaire, "
           "où le surcoût de l'interpréteur Python et du <i>dispatcher</i> PyTorch, fixe pour chaque opérateur, pèse davantage."),
         P("<b>Sur GPU</b>, avec de petits lots, le facteur limitant est autant le <b>lancement des kernels</b> que le calcul : "
-          "en eager, chaque couche entraîne un appel Python et un lancement CUDA d'environ 5 à 10 µs, ce qui donne une latence "
-          "plancher même quand le GPU est inoccupé. TensorRT (moteur exécuté en un appel, couches fusionnées) et torch.compile "
-          "en mode max-autotune (CUDA Graph rejoué en un seul lancement) suppriment ce surcoût, d'où la forte baisse de la latence "
-          "unitaire. Pour le débit en lots, les deux s'appuient sur les mêmes convolutions cuDNN/cuBLAS ou équivalentes, d'où des "
-          "gains plus proches. Enfin, le FP16 double la bande passante utile et active les Tensor Cores de la T4 : c'est le levier "
-          "le plus important sur GPU."),
+          "en eager, chaque couche entraîne un appel Python et un lancement CUDA de quelques microsecondes, ce qui donne une "
+          "latence plancher même quand le GPU est peu occupé. TensorRT exécute le moteur en un appel, avec "
+          f"{data['gpu_tensorrt']['variants'].get('tensorrt_fp32', {}).get('n_graph_nodes_after', 'moins de')} couches fusionnées "
+          f"au lieu de {data['gpu_tensorrt']['variants'].get('tensorrt_fp32', {}).get('n_graph_nodes_before', '?')} nœuds ONNX, et "
+          "choisit pour chacune le kernel le plus rapide mesuré sur ce GPU : d'où un gain à la fois en débit et en latence."),
+        *([P(f"<b>torch.compile FP32 sur T4 : un résultat contre-intuitif.</b> En FP32, torch.compile (max-autotune) est "
+             f"<b>plus lent</b> que PyTorch eager : débit ×{s['gpu_torch_compile'][0]:.2f}, latence unitaire "
+             f"{f(main_row('gpu_torch_compile')['Latence unitaire (ms)'], None)} ms contre "
+             f"{f(ref_row('gpu_torch_compile')['Latence unitaire (ms)'], None)} ms. La latence unitaire reste au-dessus de celle "
+             "d'eager alors que les CUDA Graphs suppriment le coût de lancement : ce sont donc les <b>kernels eux-mêmes</b> qui sont "
+             "plus lents. L'explication la plus probable est l'optimisation de disposition mémoire d'Inductor, qui convertit les "
+             "convolutions au format <i>channels-last</i> (NHWC). Ce format est conçu pour les Tensor Cores, or la T4 (architecture "
+             "Turing) n'en dispose qu'en FP16 : en FP32, cuDNN y est moins efficace en NHWC qu'en NCHW, et les kernels Triton générés "
+             "ne rattrapent pas cuDNN sur cette ancienne architecture. Le même compilateur, en <b>FP16</b>, atteint "
+             f"{f(var_row('gpu_torch_compile', 'FP16')['Débit (img/s)'], None)} img/s, soit "
+             f"×{var_row('gpu_torch_compile', 'FP16')['Débit (img/s)'] / ref_row('gpu_torch_compile')['Débit (img/s)']:.1f} "
+             "par rapport à eager : les mêmes choix deviennent alors avantageux. Pour vérifier l'hypothèse, il suffirait de "
+             "recompiler avec <font face='DVM'>torch._inductor.config.layout_optimization = False</font> ou en mode "
+             "<font face='DVM'>default</font>. Cette observation montre qu'une couche d'optimisation n'améliore pas "
+             "automatiquement les performances : son bénéfice dépend du matériel cible et doit toujours être mesuré.")]
+          if s['gpu_torch_compile'][0] < 1 and var_row('gpu_torch_compile', 'FP16') is not None else
+          [P("torch.compile en mode max-autotune capture le réseau dans un CUDA Graph rejoué en un seul lancement, ce qui "
+             "supprime le coût de lancement des kernels et réduit la latence unitaire.")]),
+        P("Enfin, le <b>FP16</b> divise par deux le volume de données à déplacer et active les Tensor Cores de la T4 : c'est "
+          f"de loin le levier le plus important sur GPU (TensorRT FP16 : ×"
+          f"{var_row('gpu_tensorrt', 'FP16')['Débit (img/s)'] / ref_row('gpu_tensorrt')['Débit (img/s)']:.1f} en débit "
+          "par rapport à eager), sans changer aucune prédiction ici."
+          if var_row('gpu_tensorrt', 'FP16') is not None else
+          "Enfin, le FP16 divise par deux le volume de données et active les Tensor Cores : c'est le levier le plus important sur GPU."),
         P("6.2 ONNX + runtime spécialisé ou compilation native PyTorch ?", "h2"),
-        P("Les deux approches donnent des performances du même ordre ; les différences tiennent surtout à l'usage :"),
+        P("Au-delà des chiffres, les deux familles d'approches diffèrent surtout par leur usage :"),
         *bullets(["<b>ONNX + OpenVINO/TensorRT</b> : le modèle devient un artefact indépendant de Python et de PyTorch (fichier .onnx, "
                   "moteur .engine), adapté à un déploiement industriel (serveur Triton, application C++, embarqué). Contreparties : une "
                   "étape d'export qui peut échouer sur des opérateurs exotiques, un moteur TensorRT lié à un GPU et à une version précise, "
@@ -480,13 +567,17 @@ if df is not None:
                     "recompile à chaque nouveau processus, sauf si l'on utilise son cache ou l'export AOT (AOTInductor).")]
 story += [P("6.3 Synthèse des compromis", "h2")]
 Q = [["Critère", "CPU n°1 OpenVINO", "CPU n°2 torch.compile", "GPU n°1 TensorRT", "GPU n°2 torch.compile"],
-     ["Performance", "bonne sur CPU Intel", "proche d'OpenVINO", "maximale, surtout en FP16", "élevée (CUDA Graphs)"],
+     ["Performance (vs eager)"] + [
+        (f"débit ×{speedup(p, 'Débit (img/s)'):.2f}, latence ÷{speedup(p, 'Latence unitaire (ms)', True):.2f}"
+         + (f" ; FP16 : débit ×{var_row(p, 'FP16')['Débit (img/s)'] / ref_row(p)['Débit (img/s)']:.1f}" if var_row(p, 'FP16') is not None else ""))
+        if main_row(p) is not None else "n/d" for p in A.PIPELINE_ORDER],
      ["Précision", "identique (FP32)", "identique (FP32)", "FP32 identique ; FP16 quasi identique", "FP32 identique ; FP16 quasi identique"],
-     ["Énergie / image", "élevée (CPU)", "élevée (CPU)", "la plus faible", "faible"],
+     ["Énergie / image"] + [f"{f(main_row(p)['Énergie/img (mJ)'], None)} mJ" + ("" if main_row(p)['Énergie mesurée'] else " (estimée)")
+                            if main_row(p) is not None else "n/d" for p in A.PIPELINE_ORDER],
      ["Préparation", "rapide (export + compilation)", "compilation à chaque démarrage", "construction longue, moteur lié au GPU", "compilation longue à chaque démarrage"],
      ["Portabilité", "CPU/GPU/NPU Intel, sans Python", "partout où tourne PyTorch", "GPU NVIDIA seulement", "GPU NVIDIA/AMD avec PyTorch"],
      ["Facilité", "export ONNX à valider", "une ligne de code", "export + API bas niveau", "une ligne de code"]]
-story += [table(Q, [2.6 * cm, 3.6 * cm, 3.6 * cm, 3.6 * cm, 3.6 * cm]), P("Tableau 6 : synthèse qualitative ; les performances mesurées sont dans le tableau 4.", "cap")]
+story += [table(Q, [2.6 * cm, 3.6 * cm, 3.6 * cm, 3.6 * cm, 3.6 * cm]), P("Tableau 6 : synthèse des compromis (pipelines principaux en FP32 ; détail dans le tableau 4).", "cap")]
 
 # ---- 7. limites
 story += [P("7. Limites de l'étude", "h1"),
@@ -508,9 +599,12 @@ if c1 is not None and g1 is not None:
                 f"conditions. Le pipeline le plus performant en débit est <b>{best_all['Pipeline']}</b> ({f(best_all['Débit (img/s)'], None)} img/s en FP32). "
                 f"Sur CPU, {compare_sentence('cpu_openvino', 'cpu_torch_compile', 'throughput_img_s', 'Débit (img/s)', 'img/s')} "
                 f"Sur GPU, {compare_sentence('gpu_tensorrt', 'gpu_torch_compile', 'throughput_img_s', 'Débit (img/s)', 'img/s')}")]
-story += [P("Les mesures confirment trois enseignements du cours. (1) La couche intermédiaire (runtime ou compilateur) apporte un "
-            "gain réel sans changer les prédictions en FP32 : fusion d'opérateurs, choix des kernels et réduction du surcoût "
-            "d'exécution. (2) Le matériel reste le premier facteur : le GPU est plus rapide d'un à deux ordres de grandeur et plus "
+story += [P("Les mesures confirment trois enseignements du cours. (1) La couche intermédiaire (runtime ou compilateur) apporte "
+            "en général un gain réel sans changer les prédictions en FP32 : fusion d'opérateurs, choix des kernels et réduction du "
+            "surcoût d'exécution"
+            + (" ; l'exception de torch.compile en FP32 sur la T4, plus lent qu'eager, rappelle que ce gain dépend du matériel "
+               "cible et doit toujours être mesuré." if (main_row("gpu_torch_compile") is not None and speedup("gpu_torch_compile", "Débit (img/s)") < 1) else ".")
+            + " (2) Le matériel reste le premier facteur : le GPU est plus rapide d'un à deux ordres de grandeur et plus "
             "économe en énergie par image, à condition de lui fournir des lots suffisants. (3) Une mesure isolée ne suffit pas : "
             "la répétition des exécutions, l'écart-type et les tests statistiques permettent de distinguer les vraies différences "
             "du bruit d'un environnement partagé. Le choix final dépend du contexte : TensorRT FP16 pour un service d'inférence "

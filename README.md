@@ -54,14 +54,15 @@ impact sur :
 
 ## Exécution
 
-1. **Pipelines (Google Colab)** : ouvrir chaque notebook dans Colab (*Fichier → Ouvrir un notebook → GitHub*, ou
-   téléverser le fichier) et choisir le type d'exécution :
-   - `01` et `02` : **CPU** ; `03` et `04` : **GPU T4** (*Exécution → Modifier le type d'exécution*) ;
-   - *Exécution → Tout exécuter*. Durée indicative : 5–10 min (01, 02, 03), 10–15 min (04, compilation max-autotune).
-   - La dernière cellule télécharge `results_<session>.zip` : en extraire le contenu dans `results/` du dépôt.
-   - *Exécutions indépendantes* (facultatif) : monter Google Drive et définir
-     `os.environ["TP_RESULTS_DIR"] = "/content/drive/MyDrive/tp_deploiement/results"` avant le bloc commun ; relancer le
-     notebook dans une nouvelle session ajoute les nouvelles exécutions aux précédentes.
+1. **Pipelines (Kaggle Notebooks, ou Google Colab)** : les mesures de ce dépôt ont été faites sur Kaggle.
+   - Kaggle : *Create → New Notebook → File → Import Notebook*, puis dans le menu **Settings** : *Internet* activé
+     (compte vérifié par téléphone) et *Accelerator* = **None** pour `01` et `02`, **GPU T4 x2** pour `03` et `04`.
+     Colab : *Exécution → Modifier le type d'exécution* (CPU pour 01 et 02, GPU T4 pour 03 et 04).
+   - *Run all*. Durée indicative : 5–10 min (01, 02, 03), 10–15 min (04, compilation max-autotune).
+   - La dernière cellule crée `results_<session>.zip` (Kaggle : panneau *Output*, `/kaggle/working`, ⋮ → *Download* ;
+     Colab : téléchargement direct) : en extraire le contenu dans `results/` du dépôt.
+   - *Exécutions indépendantes* : relancer un notebook dans une nouvelle session, dans le même dossier `results/`,
+     ajoute ses exécutions aux précédentes (c'est le cas du notebook 02 : 2 sessions, 10 exécutions).
 2. **Comparaison** : exécuter `05_comparaison.ipynb` (en local depuis le dépôt, ou sur Colab en renseignant `REPO_URL`
    ou en téléversant les archives). Les graphiques sont écrits dans `figures/`, les tableaux dans `results/`.
 3. **Rapport** :
@@ -76,18 +77,29 @@ les quatre notebooks avec le même bloc commun.
 ## Principales conclusions
 
 <!-- RESULTS:START -->
-*Tableau rempli automatiquement par `report/build_report.py` après exécution des notebooks.*
+| Pipeline | Débit (img/s) | Latence unitaire (ms) | Énergie / image (mJ) | Top-1 |
+|---|---|---|---|---|
+| CPU 1 · ONNX→OpenVINO | 34.0 ± 1.42 | 31.8 ± 1.09 | 576 (estimée) | 54 % |
+| CPU 2 · torch.compile | 37.1 ± 2.46 | 38.7 ± 20.5 | 1 017 (estimée) | 54 % |
+| GPU 1 · ONNX→TensorRT | 1 749 ± 56.3 | 2.86 ± 0.0237 | 56.6 | 54 % |
+| GPU 2 · torch.compile | 605 ± 6.36 | 4.28 ± 0.0364 | 123 | 54 % |
+
+*Moyenne ± écart-type sur 5 exécutions ou plus. Détail : `results/synthese.csv` et le rapport PDF.*
 <!-- RESULTS:END -->
 
-- **Couche intermédiaire** : en FP32, OpenVINO, TensorRT et torch.compile accélèrent l'inférence par rapport à PyTorch eager
-  **sans changer les prédictions** (écarts de logits de l'ordre de 1e-6 sur CPU, à cause de l'ordre des opérations en virgule flottante).
-- **CPU vs GPU** : le GPU l'emporte d'un à deux ordres de grandeur en débit et consomme moins d'énergie par image, malgré
-  une puissance instantanée plus élevée. Son avantage dépend de la taille des lots.
-- **Latence unitaire sur GPU** : elle est surtout limitée par le coût de lancement des kernels ; TensorRT et les CUDA
-  Graphs de torch.compile le suppriment.
-- **FP16** (TensorRT, torch.compile) : le gain de vitesse et d'énergie le plus important sur GPU, au prix d'écarts
-  numériques faibles à vérifier.
-- **Stabilité** : les mesures CPU de Colab (vCPU partagés) sont plus dispersées que les mesures GPU ; d'où l'intérêt
-  des répétitions et des barres d'erreur.
+*Mesures sur Kaggle Notebooks (Intel Xeon 4 vCPU ; GPU Tesla T4, TensorRT 11.5, PyTorch 2.11), Colab n'ayant pas donné accès au GPU.*
 
-*(Relire et ajuster ces conclusions d'après vos propres résultats.)*
+- **Couche intermédiaire, sur CPU** : OpenVINO (débit ×1,26, latence unitaire ÷1,50) et torch.compile (débit ×1,51) accélèrent
+  PyTorch eager **sans changer une seule prédiction** (écart des logits < 5e-5). OpenVINO obtient ce résultat en occupant
+  environ 2 vCPU sur 4, d'où l'énergie estimée la plus faible sur CPU.
+- **Couche intermédiaire, sur GPU** : TensorRT FP32 double le débit (1 749 contre 864 img/s, 49 nœuds ONNX fusionnés en 26 couches).
+  **torch.compile FP32 est au contraire plus lent qu'eager sur la T4** (605 img/s) : le gain d'un compilateur dépend du matériel
+  et doit être mesuré.
+- **FP16** : le levier principal sur GPU. TensorRT FP16 atteint 6 155 img/s (×7,1 par rapport à eager) et 15 mJ par image,
+  torch.compile FP16 4 671 img/s, avec 100 % des prédictions inchangées.
+- **CPU ou GPU** : le meilleur pipeline GPU est environ 47 fois plus rapide que le meilleur pipeline CPU en FP32 et consomme
+  environ 10 fois moins d'énergie par image, malgré une puissance de 68 W.
+- **Stabilité** : CV du débit d'environ 1 % sur GPU contre 2 à 9 % sur CPU (vCPU partagés). Une exécution CPU aberrante a été
+  détectée et analysée. Deux sessions indépendantes du notebook 02 donnent le même débit (37,7 et 36,5 img/s).
+- **Précision** : 54 % Top-1 sur les 50 images pour toutes les variantes. Les erreurs viennent du protocole zéro-shot
+  ImageNet → CIFAR-10 (15 des 23 erreurs sont prédites « chien »), pas des pipelines.
