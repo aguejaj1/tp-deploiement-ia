@@ -384,11 +384,22 @@ def plot_variants(variants, title):
     fig.tight_layout(); plt.show()
 
 def download_results():
-    """Sur Colab : télécharge un zip du dossier results/ à déposer dans le dépôt."""
+    """Crée un zip du dossier results/ à déposer dans le dépôt, et le propose au
+    téléchargement (Colab : téléchargement direct ; Kaggle / Jupyter : lien)."""
     import shutil
     zip_path = shutil.make_archive("results_" + SESSION_ID, "zip", RESULTS_DIR)
+    print("Archive créée :", os.path.abspath(zip_path))
+    if "COLAB_RELEASE_TAG" in os.environ or "COLAB_GPU" in os.environ:      # vrai Colab
+        try:
+            from google.colab import files
+            files.download(zip_path); return
+        except Exception:
+            pass
+    if "KAGGLE_KERNEL_RUN_TYPE" in os.environ:
+        print("Kaggle : le fichier est dans /kaggle/working ; le télécharger depuis le panneau "
+              "de droite (Output) ou avec le lien ci-dessous.")
     try:
-        from google.colab import files
-        files.download(zip_path)
+        from IPython.display import FileLink, display
+        display(FileLink(os.path.basename(zip_path)))
     except Exception:
-        print("Archive créée :", zip_path)
+        pass
