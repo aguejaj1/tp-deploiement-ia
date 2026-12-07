@@ -396,8 +396,9 @@ def download_results():
         except Exception:
             pass
     if "KAGGLE_KERNEL_RUN_TYPE" in os.environ:
-        print("Kaggle : le fichier est dans /kaggle/working ; le télécharger depuis le panneau "
-              "de droite (Output) ou avec le lien ci-dessous.")
+        print(f"Kaggle : télécharger {os.path.basename(zip_path)} depuis le panneau de droite "
+              "(Output → /kaggle/working → ⋮ → Download ; cliquer sur ↻ si le fichier n'apparaît pas).")
+        return
     try:
         from IPython.display import FileLink, display
         display(FileLink(os.path.basename(zip_path)))
