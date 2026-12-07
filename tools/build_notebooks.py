@@ -361,8 +361,30 @@ variants["pytorch_eager"] = make_variant("PyTorch eager GPU (réf.)", runs, ref_
                                          energy_method=gpu_meter.method, energy_measured=True)
 variants["pytorch_eager"]["_logits"] = ref_logits
 """),
-    md("## 4. Format du modèle : export ONNX (même fonction que le pipeline CPU n°1)"),
-    code("onnx_path, t_export, n_onnx_nodes = export_onnx(model, 'resnet18.onnx')"),
+    md("""
+## 4. Format du modèle : export ONNX
+Deux fichiers : `resnet18.onnx` en FP32 (même fonction que le pipeline CPU n°1) et `resnet18_fp16.onnx`, le même modèle
+converti en demi-précision **avant** l'export. Depuis TensorRT 11, les réseaux sont « fortement typés » : la précision des
+calculs vient des types du graphe ONNX (l'option `BuilderFlag.FP16` a été supprimée). Cette méthode fonctionne aussi avec TensorRT 10.
+"""),
+    code("""
+import copy
+onnx_path, t_export, n_onnx_nodes = export_onnx(model, 'resnet18.onnx')
+
+# Variante FP16 : poids et activations en float16 dans le graphe ONNX
+model_half = copy.deepcopy(model_gpu).half().eval()
+t0 = time.perf_counter()
+kw = dict(input_names=["input"], output_names=["logits"], opset_version=17, do_constant_folding=True,
+          dynamic_axes={"input": {0: "batch"}, "logits": {0: "batch"}})
+try:
+    torch.onnx.export(model_half, (batches_g[0].half(),), "resnet18_fp16.onnx", dynamo=False, **kw)
+except TypeError:
+    torch.onnx.export(model_half, (batches_g[0].half(),), "resnet18_fp16.onnx", **kw)
+t_export16 = time.perf_counter() - t0
+import onnx; onnx.checker.check_model(onnx.load("resnet18_fp16.onnx"))
+print(f"ONNX FP16 exporté en {t_export16:.2f} s -> resnet18_fp16.onnx")
+del model_half
+"""),
     md("""
 ## 5. Middle level : construction des moteurs TensorRT
 Le *builder* lit le graphe ONNX, fusionne les couches (Conv+BN+ReLU+Add…), choisit pour chaque couche la
@@ -375,6 +397,7 @@ print("TensorRT", trt.__version__)
 TRT_LOGGER = trt.Logger(trt.Logger.WARNING)
 
 def build_engine(onnx_file, fp16=False):
+    \"\"\"fp16 indique seulement le nom du moteur : la précision vient du graphe ONNX (FP32 ou FP16).\"\"\"
     builder = trt.Builder(TRT_LOGGER)
     flags = 0 if int(trt.__version__.split(".")[0]) >= 10 else 1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH)
     network = builder.create_network(flags)
@@ -385,8 +408,6 @@ def build_engine(onnx_file, fp16=False):
     config = builder.create_builder_config()
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 2 << 30)
     config.profiling_verbosity = trt.ProfilingVerbosity.DETAILED
-    if fp16:
-        config.set_flag(trt.BuilderFlag.FP16)
     inp = network.get_input(0)
     profile = builder.create_optimization_profile()
     profile.set_shape(inp.name, (1, 3, IMG_SIZE, IMG_SIZE), (BATCH_SIZE, 3, IMG_SIZE, IMG_SIZE),
@@ -414,11 +435,14 @@ class TrtRunner:
         names = [engine.get_tensor_name(i) for i in range(engine.num_io_tensors)]
         self.inp = next(n for n in names if engine.get_tensor_mode(n) == trt.TensorIOMode.INPUT)
         self.out = next(n for n in names if engine.get_tensor_mode(n) == trt.TensorIOMode.OUTPUT)
+        to_torch = {trt.DataType.FLOAT: torch.float32, trt.DataType.HALF: torch.float16}
+        self.in_dtype = to_torch[engine.get_tensor_dtype(self.inp)]
+        self.out_dtype = to_torch[engine.get_tensor_dtype(self.out)]
         self.outputs = {}
     def __call__(self, x):
         n = x.shape[0]
         if n not in self.outputs:                      # tampons de sortie pré-alloués par taille de lot
-            self.outputs[n] = torch.empty((n, 1000), device="cuda", dtype=torch.float32)
+            self.outputs[n] = torch.empty((n, 1000), device="cuda", dtype=self.out_dtype)
         y = self.outputs[n]
         self.ctx.set_input_shape(self.inp, tuple(x.shape))
         self.ctx.set_tensor_address(self.inp, x.data_ptr())
@@ -427,19 +451,21 @@ class TrtRunner:
         return y
 
 engine32, t_build32, n_layers32 = build_engine(onnx_path, fp16=False)
-engine16, t_build16, n_layers16 = build_engine(onnx_path, fp16=True)
+engine16, t_build16, n_layers16 = build_engine("resnet18_fp16.onnx", fp16=True)
 """),
     md("## 6. Bas niveau + matériel : mesures sur le GPU"),
     code("""
-for name, engine, t_build, n_layers, label, main in [
-        ("tensorrt_fp32", engine32, t_build32, n_layers32, "ONNX → TensorRT (FP32)", True),
-        ("tensorrt_fp16", engine16, t_build16, n_layers16, "ONNX → TensorRT (FP16)", False)]:
+for name, engine, t_build, t_exp, n_layers, label, main in [
+        ("tensorrt_fp32", engine32, t_build32, t_export, n_layers32, "ONNX → TensorRT (FP32)", True),
+        ("tensorrt_fp16", engine16, t_build16, t_export16, n_layers16, "ONNX → TensorRT (FP16)", False)]:
     runner = TrtRunner(engine)
-    runs = run_benchmark(label, runner, batches_g, singles_g, sync=sync,
+    bs = [b.to(runner.in_dtype) for b in batches_g]     # entrées FP16 pour le moteur FP16
+    ss = [x.to(runner.in_dtype) for x in singles_g]
+    runs = run_benchmark(label, runner, bs, ss, sync=sync,
                          energy_meter=gpu_meter, idle_power_W=IDLE_W)
-    logits = collect_logits(runner, batches_g, lambda y: y.float().cpu().numpy())
+    logits = collect_logits(runner, bs, lambda y: y.float().cpu().numpy())
     variants[name] = make_variant(label, runs, logits, labels, is_main=main,
-                                  prep_time_s=t_export + t_build, ref_logits=ref_logits,
+                                  prep_time_s=t_exp + t_build, ref_logits=ref_logits,
                                   energy_method=gpu_meter.method, energy_measured=True,
                                   extra={"n_graph_nodes_before": n_onnx_nodes, "n_graph_nodes_after": n_layers})
     variants[name]["_logits"] = logits
