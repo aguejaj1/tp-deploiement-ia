@@ -317,7 +317,8 @@ story += [P("4.2 Déroulement d'une mesure", "h2"),
               "pipelines CPU entre eux, mais sa valeur absolue est une hypothèse et ne doit pas être comparée finement au GPU."]),
     P("4.4 Conditions comparables et statistiques", "h2"),
     *bullets(["mêmes 50 images (empreinte vérifiée), même prétraitement, même taille de lot, mêmes paramètres de chauffe et de répétition ;",
-              "mêmes threads sur CPU (= nombre de vCPU, PyTorch et OpenVINO) ; FP32 pour les pipelines principaux, FP16 en variante seulement ;",
+              "même nombre de threads <i>demandé</i> sur CPU (= nombre de vCPU, pour PyTorch et OpenVINO) ; en mode latence, OpenVINO peut "
+              "toutefois n'utiliser que les cœurs physiques (voir § 5.6) ; FP32 pour les pipelines principaux, FP16 en variante seulement ;",
               "sur GPU, <font face='DVM'>cudnn.benchmark</font> activé pour toutes les variantes PyTorch (autotuning comparable à celui de TensorRT) ;",
               "pour chaque indicateur : moyenne, écart-type (estimateur non biaisé), minimum, maximum et coefficient de variation "
               "CV = σ / moyenne ; comparaison des deux pipelines d'une même plate-forme par un test t de Welch ;",
@@ -408,6 +409,14 @@ if c1 is not None and g1 is not None:
                 "une optimisation qui accélère l'inférence sans augmenter la puissance réduit d'autant l'énergie consommée. "
                 "Sur GPU, une part importante de la puissance correspond au repos (puissance statique, mesurée en début de "
                 "notebook) ; l'énergie nette par image (tableau CSV) isole la part dynamique."),
+              *([P("<b>Occupation du CPU.</b> Avec l'estimation utilisée (énergie = temps CPU × 10 W), la puissance moyenne divisée par "
+                   "10 W donne le nombre moyen de vCPU occupés : " + ", ".join(
+                       f"{r['Variante']} ≈ {r['Puissance (W)']/10:.1f}" for _, r in df[df["Plate-forme"] == "CPU"].iterrows())
+                   + f" (sur {data['cpu_openvino']['env'].get('cpu_count')} vCPU). Un écart net signifie qu'un runtime atteint son débit "
+                   "en occupant moins de cœurs : c'est typiquement le cas d'OpenVINO en mode latence, qui n'utilise que les cœurs physiques "
+                   "et laisse de côté les threads matériels (hyperthreading), peu utiles pour des convolutions déjà vectorisées. "
+                   "Son avantage en énergie vient alors autant de cette sobriété que de sa vitesse.")]
+                if not c1["Énergie mesurée"] else []),
               P(f"Entre les deux pipelines GPU : {compare_sentence('gpu_tensorrt', 'gpu_torch_compile', 'energy_per_img_J', 'Énergie/img (mJ)', 'mJ', False)} "
                 "Le pipeline le plus rapide est en général aussi le plus économe, puisque la puissance varie peu d'une variante à l'autre.")]
 story += [P("5.7 Stabilité et reproductibilité", "h2")] + figure(f"{FIG}/fig5_variabilite.png", "Figure 6 : à gauche, débit de chaque exécution en écart à la moyenne ; à droite, coefficients de variation.")
