@@ -1,0 +1,10 @@
+# Analyse et rapport (en local) — les notebooks installent leurs propres dépendances sur Colab
+torch
+torchvision
+numpy
+pandas
+matplotlib
+scipy
+tabulate
+reportlab
+nbformat
